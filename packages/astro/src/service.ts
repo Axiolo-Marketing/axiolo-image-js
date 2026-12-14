@@ -35,7 +35,7 @@ const STICKY_CODES: ReadonlySet<string> = new Set([
   'missing_api_key',
   'unauthorized',
   'insufficient_credits',
-  'daily_limit_exceeded',
+  'monthly_limit_exceeded',
   'rate_limited',
   'network',
   'server',
@@ -91,8 +91,8 @@ function reasonMessage(
       return `The API key was rejected, so images use Sharp. Check it at ${SETTINGS_URL}.`;
     case 'insufficient_credits':
       return `The account is out of credits, so the remaining images use Sharp. Add credits at ${SETTINGS_URL}.`;
-    case 'daily_limit_exceeded':
-      return 'The daily compression limit was reached, so the remaining images use Sharp.';
+    case 'monthly_limit_exceeded':
+      return 'The monthly compression limit was reached, so the remaining images use Sharp.';
     case 'rate_limited':
       return 'The API kept rate limiting requests, so the remaining images use Sharp.';
     case 'network':

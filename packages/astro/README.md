@@ -4,7 +4,7 @@ Astro's `<Image>` and `<Picture>` output, compressed by the [Axiolo API](https:/
 
 - Resizing, cropping, `fit`, `position`, `quality` and `format` work as they do with Astro's own service.
 - Rebuilds don't spend credits again: results are cached by file hash, locally and on the server.
-- If the API fails (no key, no credits, the daily limit, no network), images fall back to Sharp and the build keeps going.
+- If the API fails (no key, no credits, the monthly limit, no network), images fall back to Sharp and the build keeps going.
 - `astro dev` uses Sharp by default, so local work spends no credits.
 
 Works with Astro 6 and 7.
@@ -88,7 +88,7 @@ The service hands an image to Astro's Sharp service when:
 
 - you run `astro dev` and `dev` isn't `true`,
 - there's no API key,
-- the API answers with an error, including `not_smaller` (after an error that would repeat, like the daily limit or no network, the rest of the build skips the API),
+- the API answers with an error, including `not_smaller` (after an error that would repeat, like the monthly limit or no network, the rest of the build skips the API),
 - the image is animated and the output isn't GIF, since the API converts only the first frame,
 - the image sets `background`, which the API doesn't support,
 - Astro's SVG rules apply: SVG output from a raster source passes through, and rasterizing an SVG source follows `image.dangerouslyProcessSVG`.
@@ -102,7 +102,7 @@ Each reason is logged once per build. With `fallback: 'error'`, API failures sto
 - SVG sources with SVG output go through the API's SVG optimizer.
 - Metadata is removed, including color profiles, so wide-gamut photos can look slightly less saturated.
 - The pass over the build output runs only on `astro build`, and it skips `node_modules` and folders whose names start with a dot.
-- In CI, keep `node_modules/.astro` between runs to make builds faster. Without it, each image costs one quick request to the API, with no upload, no credits and no daily count.
+- In CI, keep `node_modules/.astro` between runs to make builds faster. Without it, each image costs one quick request to the API, with no upload, no credits and no monthly count.
 
 ## License
 

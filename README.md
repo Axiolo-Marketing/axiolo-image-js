@@ -95,18 +95,18 @@ Each package README covers its options in full.
 - **Files never get bigger.** The API only returns a file that's at least 1% smaller than the original. When it can't do that, you get a `not_smaller` answer, no credits are charged, and the build tools leave the file as it is.
 - **Same-format passes keep your links working.** The Astro build step and `@axiolo/optimize` keep each file's name and format: a JPEG stays a JPEG and a PNG stays a PNG.
 - **Metadata is removed by default.** That includes EXIF data and color profiles, so wide-gamut photos can look slightly less saturated. Pass `stripMetadata: false` to `client.compress` to keep it.
-- **Errors have codes.** Every failure is an `AxioloError` with a `code` such as `insufficient_credits` or `daily_limit_exceeded`. The [`@axiolo/image` README](packages/image#errors) lists them all.
+- **Errors have codes.** Every failure is an `AxioloError` with a `code` such as `insufficient_credits` or `monthly_limit_exceeded`. The [`@axiolo/image` README](packages/image#errors) lists them all.
 
 ## What you pay for
 
 You pay once for each image and settings combination, the first time the API compresses it. After that, builds and page requests reuse the stored result.
 
-- **Repeat builds are free.** Cache checks and cache hits cost no credits and don't count toward the daily limit, on your machine and in CI.
+- **Repeat builds are free.** Cache checks and cache hits cost no credits and don't count toward the monthly limit, on your machine and in CI.
 - **A change makes a new result.** A new image, or new settings for it (width, height, quality, format or crop), costs credits the first time.
 - **Results last 30 days after their last use.** A site you build at least once a month doesn't pay twice for the same image.
 - **Updates to the API's compression cost you nothing.** After an update, your builds keep getting your current files right away (`cache: "STALE"`) while the API compresses each image again in the background, without credits and outside your limits. A later build gets the improved file. The API redoes up to your per-minute limit each minute, so a large site picks up the improved files over a few builds.
-- **Small savings are free.** A file the API makes less than 5% smaller costs no credits and doesn't count toward the daily limit. You still get the smaller file.
-- **Images that can't get smaller are remembered.** The next build gets the same `not_smaller` answer without another compression, and that answer costs no credits or daily count either.
+- **Small savings are free.** A file the API makes less than 5% smaller costs no credits and doesn't count toward the monthly limit. You still get the smaller file.
+- **Images that can't get smaller are remembered.** The next build gets the same `not_smaller` answer without another compression, and that answer costs no credits or monthly count either.
 
 ## Development
 

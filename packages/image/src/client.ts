@@ -219,8 +219,8 @@ function errorFromResponse(response: HttpResponse): AxioloError {
   }
   if (status === 429) {
     return new AxioloError(
-      'daily_limit_exceeded',
-      info.message ?? 'The daily compression limit was reached.',
+      'monthly_limit_exceeded',
+      info.message ?? 'The monthly compression limit was reached.',
       { status }
     );
   }
@@ -612,7 +612,7 @@ class Client implements AxioloClient {
    *
    * Network errors and 5xx answers are retried with backoff. A 429 with Retry-After is
    * the per-minute limit, so it waits and tries again (up to five times). A 429 without
-   * it is the daily limit, which waiting won't fix.
+   * it is the monthly limit, which waiting won't fix.
    */
   async #request(spec: RequestSpec): Promise<HttpResponse> {
     let attempt = 0;

@@ -484,19 +484,19 @@ describe('rate limits', () => {
     expect(calls).toBe(9);
   });
 
-  it.each(['daily_limit_exceeded', 'rate_limit_exceeded'])(
-    'treats a 429 without Retry-After as the daily limit (%s)',
+  it.each(['monthly_limit_exceeded', 'rate_limit_exceeded'])(
+    'treats a 429 without Retry-After as the monthly limit (%s)',
     async (errorCode) => {
       const { fetch, requests } = stubFetch(() =>
-        jsonResponse(429, { detail: 'Daily limit reached.', error_code: errorCode })
+        jsonResponse(429, { detail: 'Monthly limit reached.', error_code: errorCode })
       );
 
       const error = await rejection(
         client(fetch).compress(fakeJpeg(), { format: 'webp' })
       );
 
-      expect(error.code).toBe('daily_limit_exceeded');
-      expect(error.message).toBe('Daily limit reached.');
+      expect(error.code).toBe('monthly_limit_exceeded');
+      expect(error.message).toBe('Monthly limit reached.');
       expect(requests).toHaveLength(1);
       expect(sleepMock).not.toHaveBeenCalled();
     }

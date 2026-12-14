@@ -111,7 +111,7 @@ Each file's `status` is one of:
 | `dry_run`     | Would be sent (`--dry-run` only).                                  |
 | `error`       | Something went wrong. `error.code` and `error.message` say what.   |
 
-After an error that would repeat for every file (a bad key, no credits, the daily limit, no network), the rest of the files aren't sent. They're reported as errors with the code `not_sent`.
+After an error that would repeat for every file (a bad key, no credits, the monthly limit, no network), the rest of the files aren't sent. They're reported as errors with the code `not_sent`.
 
 ## Exit codes
 

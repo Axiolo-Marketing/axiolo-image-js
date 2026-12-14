@@ -279,8 +279,8 @@ describe('optimizeFiles', () => {
   it('stops sending after a fatal error', async () => {
     const { fetch, requests } = stubFetch(() =>
       jsonResponse(429, {
-        detail: 'Daily limit reached.',
-        error_code: 'daily_limit_exceeded',
+        detail: 'Monthly limit reached.',
+        error_code: 'monthly_limit_exceeded',
       })
     );
     const paths = [
@@ -292,7 +292,7 @@ describe('optimizeFiles', () => {
     const results = await optimizeFiles(client(fetch), paths, { concurrency: 1 });
 
     expect(results.map((result) => result.error?.code)).toEqual([
-      'daily_limit_exceeded',
+      'monthly_limit_exceeded',
       'not_sent',
       'not_sent',
     ]);

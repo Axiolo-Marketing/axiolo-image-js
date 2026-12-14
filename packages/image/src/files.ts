@@ -291,7 +291,7 @@ export const FATAL_ERROR_CODES: ReadonlySet<string> = new Set([
   'missing_api_key',
   'unauthorized',
   'insufficient_credits',
-  'daily_limit_exceeded',
+  'monthly_limit_exceeded',
   'network',
 ]);
 
@@ -331,7 +331,7 @@ async function notSentResult(
 /**
  * Run optimizeFile over many files. Results come back in the order of `paths`.
  *
- * After an error in FATAL_ERROR_CODES (no key, bad key, no credits, daily limit, no
+ * After an error in FATAL_ERROR_CODES (no key, bad key, no credits, monthly limit, no
  * network), the files not yet sent come back as errors with code `not_sent`.
  */
 export async function optimizeFiles(

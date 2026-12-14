@@ -203,7 +203,7 @@ describe('astro:build:done', () => {
       apiKey: 'key_test',
       baseUrl: 'https://api.test',
     });
-    sharedState().stickyFailure = 'daily_limit_exceeded';
+    sharedState().stickyFailure = 'monthly_limit_exceeded';
     await put('dist/photo.jpg', fakeJpeg(400));
     const log = logger();
 
@@ -211,7 +211,7 @@ describe('astro:build:done', () => {
 
     expect(api.requests).toHaveLength(0);
     expect(log.warn).toHaveBeenCalledWith(
-      expect.stringContaining('daily_limit_exceeded')
+      expect.stringContaining('monthly_limit_exceeded')
     );
   });
 

@@ -169,11 +169,11 @@ describe('transform', () => {
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('AXIOLO_API_KEY'));
   });
 
-  it('stops calling the API after the daily limit', async () => {
+  it('stops calling the API after the monthly limit', async () => {
     const { fetch, requests } = stubFetch(() =>
       jsonResponse(429, {
-        detail: 'Daily limit reached.',
-        error_code: 'daily_limit_exceeded',
+        detail: 'Monthly limit reached.',
+        error_code: 'monthly_limit_exceeded',
       })
     );
     vi.stubGlobal('fetch', fetch);
@@ -186,7 +186,7 @@ describe('transform', () => {
     expect(sharpTransform).toHaveBeenCalledTimes(2);
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(log.warn).toHaveBeenCalledWith(
-      expect.stringContaining('daily compression limit')
+      expect.stringContaining('monthly compression limit')
     );
   });
 

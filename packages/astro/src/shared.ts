@@ -22,7 +22,7 @@ export interface AxioloServiceConfig {
 /** State shared by the integration and the image service in one process. */
 export interface SharedState {
   apiKey: string | undefined;
-  /** Set after an error that would repeat for every image, like a daily limit. */
+  /** Set after an error that would repeat for every image, like a monthly limit. */
   stickyFailure: AxioloErrorCode | undefined;
   /** Fallback reasons already logged in this build. */
   logged: Set<string>;

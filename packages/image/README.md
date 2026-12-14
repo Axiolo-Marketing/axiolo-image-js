@@ -93,7 +93,7 @@ Create one client and share it. The concurrency limit applies per client.
 ## How a request works
 
 1. The client hashes the file with SHA-256 and asks `POST /api/imagecompress/sync` for a cached result with that hash and those options. Nothing is uploaded yet.
-2. A cache hit comes back right away. Cache checks and cache hits cost no credits and don't count toward the daily limit. An image the API couldn't make smaller is remembered the same way, so the check answers `not_smaller` without an upload.
+2. A cache hit comes back right away. Cache checks and cache hits cost no credits and don't count toward the monthly limit. An image the API couldn't make smaller is remembered the same way, so the check answers `not_smaller` without an upload.
    After an update to the API's compression, the check can answer `404` so the client uploads the file, and the API returns your current result (`cache: "STALE"`) while it compresses the upload again in the background for free. The local cache doesn't keep `STALE` results, so a later build gets the improved file.
 3. On a miss, the client uploads the file.
 4. If the server is still working after about 45 seconds, it answers `202` with a task ID. The client checks `GET /api/imagecompress/status/{task_id}` every 2 seconds, and once the task is done it sends the same upload again. The server returns the finished file without charging twice.
@@ -102,7 +102,7 @@ Errors are handled like this:
 
 - A network error or a `500`, `502`, `503` or `504` is retried with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half a second.
 - A `429` with a `Retry-After` header is the per-minute limit. The client waits that long and tries again, up to five times. These waits don't count against `retries`.
-- A `429` without `Retry-After` is the daily limit. The client throws `daily_limit_exceeded` right away.
+- A `429` without `Retry-After` is the monthly limit. The client throws `monthly_limit_exceeded` right away.
 
 ## Local cache
 
@@ -147,19 +147,19 @@ try {
 }
 ```
 
-| Code                   | What happened                                                       | What to do                                                         |
-| ---------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `not_smaller`          | No setting made the file at least 1% smaller. No credits were used. | Keep the original. This is normal.                                 |
-| `compression_failed`   | The server couldn't process the file.                               | Check the file. `error.message` has the server's reason.           |
-| `insufficient_credits` | The account needs more credits.                                     | `error.creditsRequired` and `error.creditsAvailable` say how many. |
-| `daily_limit_exceeded` | The daily compression limit was reached.                            | Try again tomorrow, or upgrade the plan.                           |
-| `rate_limited`         | The per-minute limit was still hit after five waits.                | Lower `concurrency`.                                               |
-| `unauthorized`         | The server rejected the API key.                                    | Check the key in Settings.                                         |
-| `invalid_request`      | The server rejected the request or the file (400, 413, 415).        | `error.message` has the server's reason.                           |
-| `missing_api_key`      | No key was configured, so nothing was sent.                         | Set `AXIOLO_API_KEY` or pass `apiKey`.                             |
-| `timeout`              | A queued compression didn't finish within `maxWaitMs`.              | Try again later.                                                   |
-| `network`              | The server couldn't be reached after the retries.                   | Check your connection and `baseUrl`.                               |
-| `server`               | The server kept answering with a 5xx status.                        | Try again later.                                                   |
+| Code                     | What happened                                                       | What to do                                                         |
+| ------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `not_smaller`            | No setting made the file at least 1% smaller. No credits were used. | Keep the original. This is normal.                                 |
+| `compression_failed`     | The server couldn't process the file.                               | Check the file. `error.message` has the server's reason.           |
+| `insufficient_credits`   | The account needs more credits.                                     | `error.creditsRequired` and `error.creditsAvailable` say how many. |
+| `monthly_limit_exceeded` | The monthly compression limit was reached.                          | Try again next month, or upgrade the plan.                         |
+| `rate_limited`           | The per-minute limit was still hit after five waits.                | Lower `concurrency`.                                               |
+| `unauthorized`           | The server rejected the API key.                                    | Check the key in Settings.                                         |
+| `invalid_request`        | The server rejected the request or the file (400, 413, 415).        | `error.message` has the server's reason.                           |
+| `missing_api_key`        | No key was configured, so nothing was sent.                         | Set `AXIOLO_API_KEY` or pass `apiKey`.                             |
+| `timeout`                | A queued compression didn't finish within `maxWaitMs`.              | Try again later.                                                   |
+| `network`                | The server couldn't be reached after the retries.                   | Check your connection and `baseUrl`.                               |
+| `server`                 | The server kept answering with a 5xx status.                        | Try again later.                                                   |
 
 ## Transform URLs
 
@@ -187,7 +187,7 @@ How the server reads these URLs:
 - `h`, `fit` and `pos` need a signed URL. You can also set a key to accept signed URLs only.
 - `q` runs from 1 to 100 and defaults to 75. `w` and `h` go up to 8192.
 - `f=auto`, the default, picks the format from the browser's `Accept` header: AVIF, WebP or the image's own format for browsers that take AVIF, WebP for browsers that only take WebP, and JPEG or PNG for the rest. Animated GIFs and SVGs keep their format.
-- When the image can't be served (the daily limit, no credits, an image that's already small, a first request that's still processing after about 25 seconds, a source that fails to download), the server redirects with a `302` to your original image, so the page still shows it. The `X-Error-Code` header says why.
+- When the image can't be served (the monthly limit, no credits, an image that's already small, a first request that's still processing after about 25 seconds, a source that fails to download), the server redirects with a `302` to your original image, so the page still shows it. The `X-Error-Code` header says why.
 - Mistakes in the URL itself answer with an error instead: `404` for an unknown key, `403` for a host the key doesn't list or a bad signature, and `400` for a bad parameter. Those images won't load, so check a page after you set things up.
 
 `imageUrl` and `signedImageUrl` throw a `TypeError` for values the server would refuse, like a relative `src` or a quality of 0.
@@ -217,7 +217,7 @@ The signature is an HMAC-SHA256 over the key and the parameters that are set, on
 The helpers that `@axiolo/astro` and `@axiolo/optimize` use are exported too:
 
 - `findFiles(dirs, { pdf })` lists JPEG, PNG, GIF and SVG files (and PDFs), skipping `node_modules` and folders whose names start with a dot.
-- `optimizeFiles(client, paths, options)` runs a lossless same-format pass on each file and replaces it only when the result is smaller. It stops sending files after an error that would repeat, like a daily limit.
+- `optimizeFiles(client, paths, options)` runs a lossless same-format pass on each file and replaces it only when the result is smaller. It stops sending files after an error that would repeat, like a monthly limit.
 - `OutputManifest` remembers the hashes of files that were already handled, so the next run skips them.
 
 ## License

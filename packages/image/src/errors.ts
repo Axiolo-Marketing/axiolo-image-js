@@ -4,7 +4,7 @@
  * - `not_smaller`: the image or PDF is already as small as it gets. No credits were charged.
  * - `compression_failed`: the server couldn't process the file.
  * - `insufficient_credits`: the account needs more credits (HTTP 402).
- * - `daily_limit_exceeded`: the account reached its daily compression limit (HTTP 429).
+ * - `monthly_limit_exceeded`: the account reached its monthly compression limit (HTTP 429).
  * - `rate_limited`: the per-minute limit kept answering 429 after five waits.
  * - `unauthorized`: the API key was missing on the server side, wrong or revoked (HTTP 401 or 403).
  * - `invalid_request`: the server rejected the request or the file (HTTP 400, 413 or 415).
@@ -17,7 +17,7 @@ export type AxioloErrorCode =
   | 'not_smaller'
   | 'compression_failed'
   | 'insufficient_credits'
-  | 'daily_limit_exceeded'
+  | 'monthly_limit_exceeded'
   | 'rate_limited'
   | 'unauthorized'
   | 'invalid_request'
