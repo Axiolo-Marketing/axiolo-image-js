@@ -4,8 +4,15 @@
     "composite": true,
     "rootDir": "src",
     "outDir": "dist",
-    "tsBuildInfoFile": "dist/.tsbuildinfo"
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "paths": {
+      "next/image": ["../../node_modules/next/image.d.ts"]
+    }
   },
   "include": ["src"],
-  "references": [{ "path": "../image" }]
+  "references": [
+    {
+      "path": "../image"
+    }
+  ]
 }

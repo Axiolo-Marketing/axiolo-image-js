@@ -25,6 +25,9 @@ export type {
 export { detectFormat, isAnimated } from './format.js';
 export type { DetectedFormat } from './format.js';
 export { sha256Hex } from './hash.js';
+export { writeFileAtomic } from './cache.js';
+export { imageSize } from './size.js';
+export type { ImageSize } from './size.js';
 export { formatBytes, savedPercent } from './bytes.js';
 export {
   clearRegisteredOutputs,

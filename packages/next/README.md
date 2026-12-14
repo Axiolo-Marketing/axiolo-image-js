@@ -1,122 +1,166 @@
 # @axiolo/next
 
-`next/image` with images optimized by the [Axiolo API](https://compressor.axiolo.com) at request time. Each image URL points at the API's transform endpoint, which resizes the original for the requested width, picks AVIF, WebP or the original format for the browser, and caches the result.
+Serve your Next.js images from your own site, resized for every screen and compressed by the [Axiolo API](https://compressor.axiolo.com) while you build. Visitors load the copies from your host like any other file in `public/`, so your pages keep their images even when the API is down.
 
-- No image server of your own, so it works with `output: "export"` and on any host.
-- Nothing extra runs during `next build`.
-- If the API can't serve an image, it redirects to your original, so pages don't break.
+## How it works
+
+1. `axiolo-next` runs before `next build`. It finds the images your code names, in `public/` and in imports, and asks the API for each one at several widths in AVIF and WebP.
+2. It writes the copies to `public/_axiolo/` and lists them in `axiolo-images.json`.
+3. The `Image` component from `createImage` takes the same props as `next/image`. For a prepared image it renders a `<picture>` with AVIF and WebP copies. Any other image goes to `next/image` as before.
 
 ## Set up
 
-```sh
-npm install @axiolo/next
-```
-
-1. Create an image key at [compressor.axiolo.com/settings](https://compressor.axiolo.com/settings) and add your site's host to it, plus the host of any remote images you use. The key only fetches images from the hosts it lists. Image keys are public, so they're safe in browser code.
-
-2. Add the key and your site's public address to `.env`:
+1. Install the package:
 
    ```sh
-   NEXT_PUBLIC_AXIOLO_IMAGE_KEY=img_your_key
-   NEXT_PUBLIC_SITE_URL=https://example.com
+   npm install @axiolo/next
    ```
 
-   The API fetches your originals from this address, so it has to be reachable from the internet.
+2. Create an API key at [compressor.axiolo.com/settings](https://compressor.axiolo.com/settings) and set it as `AXIOLO_API_KEY` where your site builds. Only the build step reads the key, so don't give it a `NEXT_PUBLIC_` name.
 
-3. Create a loader file in your project:
+3. Run `axiolo-next` before Next.js in `package.json`:
 
-   ```ts
-   // axiolo-loader.ts
-   import { createLoader } from '@axiolo/next';
-
-   export default createLoader({
-     key: process.env.NEXT_PUBLIC_AXIOLO_IMAGE_KEY,
-     siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
-   });
+   ```json
+   {
+     "scripts": {
+       "dev": "axiolo-next && next dev",
+       "build": "axiolo-next && next build"
+     }
+   }
    ```
 
-   Next.js copies `NEXT_PUBLIC_` values into browser code only where they're written out in full like this, so keep this file in your project.
+   Running it before `next dev` keeps `axiolo-images.json` in place for the import below. Without a key it only uses copies from earlier runs, so it's quick and free on your machine.
 
-4. Point `next.config.ts` at it:
+4. Make the component once:
 
    ```ts
+   // components/image.ts
+   import { createImage } from '@axiolo/next';
+   import images from '../axiolo-images.json';
+
+   export default createImage(images);
+   ```
+
+5. Use it wherever you used `next/image`:
+
+   ```tsx
+   import Image from '@/components/image';
+   import hero from '@/assets/hero.jpg';
+
+   export default function Page() {
+     return (
+       <>
+         <Image src={hero} alt="" sizes="100vw" preload placeholder="blur" />
+         <Image src="/images/team.jpg" alt="Our team" width={600} height={400} />
+       </>
+     );
+   }
+   ```
+
+6. Give the copies a long cache lifetime. Their names change whenever the image or the settings change, so browsers can keep them for a year:
+
+   ```ts
+   // next.config.ts
    import type { NextConfig } from 'next';
 
    const nextConfig: NextConfig = {
-     images: {
-       loader: 'custom',
-       loaderFile: './axiolo-loader.ts',
+     async headers() {
+       return [
+         {
+           source: '/_axiolo/:path*',
+           headers: [
+             { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+           ],
+         },
+       ];
      },
    };
 
    export default nextConfig;
    ```
 
-That's it. Every `<Image>` now renders URLs like this:
+   With `output: "export"`, set the same header for `/_axiolo/*` on your host instead.
 
-```
-https://compressor.axiolo.com/api/img/img_your_key?url=https%3A%2F%2Fexample.com%2Fphoto.jpg&w=828&q=75
-```
+## Commit the copies or make them in each build
 
-### Static export
+Both work. Pick one:
 
-With `output: "export"`, Next.js has no image server, and a custom loader is how you optimize images. Keep `loader: 'custom'` and `loaderFile` next to `output`:
+- **Make them in each build.** Add `public/_axiolo/` and `axiolo-images.json` to `.gitignore` and set `AXIOLO_API_KEY` in your CI or hosting platform. Copies the API already made for your account come back from its cache at no cost. The command keeps a local cache in `.next/cache/axiolo`, which Vercel and most Next.js CI setups keep between builds, so repeat builds skip the download too.
+- **Commit them.** Your builds then work without the API and without a key, and you run `axiolo-next` with a key when you add or change images.
 
-```ts
-const nextConfig: NextConfig = {
-  output: 'export',
-  images: {
-    loader: 'custom',
-    loaderFile: './axiolo-loader.ts',
-  },
-};
-```
+## Which images get prepared
 
-### The default export
+- Files in `public/` whose name appears in your code or content (`.js`, `.ts`, `.tsx`, `.md`, `.mdx`, `.json`, `.yaml`, `.html` and similar). Pass `--all` to prepare every image in `public/`, for example when the names come from a CMS.
+- Imported files, like `import hero from './hero.jpg'`. The component finds them by file name and pixel size, so two imported files with the same name and size look the same to it. The command skips them and tells you to rename one.
+- JPEG, PNG, WebP and AVIF files. SVGs, GIFs, animated images and remote images stay with `next/image`.
 
-The package's default export is a ready-made loader that reads `NEXT_PUBLIC_AXIOLO_IMAGE_KEY`, `NEXT_PUBLIC_SITE_URL` and `NEXT_PUBLIC_AXIOLO_BASE_URL`. You can pass it as the `loader` prop in a client component. Whether those values reach browser code depends on how your bundler handles packages, so the project loader file above is the safer choice.
+## What visitors get
+
+- **Widths:** 384, 640, 1080, 1920 and 3840 pixels, plus the image's own width, and never wider than the original. With `sizes` or `fill`, the `srcset` lists every width and the browser picks. With a fixed `width`, it lists the copies closest to 1x and 2x, as `next/image` does.
+- **Formats:** browsers that show AVIF get AVIF, and the rest get WebP. AVIF uses a quality 30 lower than WebP by default (45 for the default 75), which looks about the same: in our December 2026 tests it matched WebP 75 on SSIM with files 17 to 26% smaller. When an image's AVIF copies still come out larger than its WebP copies, browsers get WebP only.
+- **Preloading:** `preload` (or `priority` before Next.js 16) loads the image eagerly with high priority and adds a preload link for the AVIF copies. Browsers without AVIF skip that link and load the WebP copy.
+- **Blur placeholders:** JPEG images keep `placeholder="blur"`. Other images can be transparent and the blur would show through, so they load without one.
+- **Layout:** the `<picture>` uses `display: contents`, so the `<img>` behaves like a direct child of your flex or grid container, and `className`, `style` and `fill` work as they do with `next/image`.
+
+The `quality` prop doesn't apply to prepared images. Set `--quality` instead. Images with `unoptimized` or their own `loader` go to `next/image` unchanged.
+
+## When something goes wrong
+
+A failed request never breaks your build. Any image without a full set of copies loads through `next/image`, and the command tells you why.
+
+- Without an API key, the command uses the copies already on disk and makes no new ones.
+- After an error that would repeat for every image, like a used-up monthly limit or missing credits, it stops sending images and finishes the run.
+- `--strict` makes the command exit with 1 when an image wasn't prepared, if you'd rather fail the build.
+
+## What it costs
+
+Each copy counts as one compression on your plan. An image 2000 pixels wide gets 4 widths in 2 formats, so 8 compressions the first time. `--dry-run` counts them before you spend anything.
+
+After that, copies already on disk need no request, and copies the API made for your account before come from its cache at no cost. To use fewer compressions, make WebP only (`--formats webp`) or fewer widths (`--widths 640,1080,1920`).
+
+The command waits out your plan's per-minute limit, so the first run on a large site can take a while. Later runs only send new or changed images.
 
 ## Options
 
-`createLoader(options)` takes:
-
-| Option    | Default                         | What it does                                                                          |
-| --------- | ------------------------------- | ------------------------------------------------------------------------------------- |
-| `key`     | none                            | Public image key. Without it, the loader returns `src` unchanged.                     |
-| `siteUrl` | none                            | Your site's public origin. Relative `src` values are resolved against it.             |
-| `baseUrl` | `https://compressor.axiolo.com` | API origin.                                                                           |
-| `format`  | the server's `auto`             | Force one output format, like `'avif'`. `auto` follows the browser's `Accept` header. |
-
-## When src comes back unchanged
-
-The loader returns `src` as it is when:
-
-- there's no key,
-- `src` is a `data:` or `blob:` URL,
-- `src` is relative and there's no `siteUrl`,
-- `src` is relative and `NODE_ENV` is `development`, because the API can't fetch `localhost`.
-
-In development, Next.js prints a "does not implement width" warning for those local images. It's expected: they're served as they are until you deploy.
-
-## Good to know
-
-- The loader builds unsigned URLs, so it can only set the width, quality and format. That's all `next/image` passes to a loader. It never needs a secret.
-- The server rounds widths up to the next Next.js image size and quality to the nearest multiple of 5. The default `deviceSizes` and `imageSizes` already match those sizes.
-- Next.js 16 passes a `quality` prop to the loader as it is. It warns in development when the value isn't in `images.qualities` (default `[75]`), so add the values you use there.
-- Remote images work too. Pass their full URL as `src`, and add their host to the image key.
-- A URL the API refuses (an unknown key, a host the key doesn't list) answers with an error, and that image won't load. Check a page after you deploy.
-- The first request for each size is optimized on the fly. After that the API serves it from cache, and those requests cost no credits. An image the API can't make smaller redirects to the original without being tried again.
-- After an update to the API's compression, visitors keep getting the current file while the API compresses each image again in the background, for free.
-
-## Compress at build time instead
-
-To compress files once during the build instead of on request, use [`@axiolo/optimize`](../optimize) on the export folder:
-
-```sh
-next build && npx @axiolo/optimize out/
+```
+axiolo-next [options]
 ```
 
-It keeps every file's name and format, so you can use it with or without this loader.
+| Option               | Default                         | What it does                                                                                         |
+| -------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `--api-key <key>`    | `AXIOLO_API_KEY`                | API key.                                                                                             |
+| `--base-url <url>`   | `AXIOLO_BASE_URL`, then the API | API origin.                                                                                          |
+| `--widths <list>`    | `384,640,1080,1920,3840`        | Widths to make, each capped at the image's own width.                                                |
+| `--formats <list>`   | `avif,webp`                     | Formats from the smallest files to the widest support. The last one must be `webp`, `jpeg` or `png`. |
+| `--quality <n>`      | `75`                            | Quality from 0 to 100, like `next/image`.                                                            |
+| `--avif-quality <n>` | `--quality` minus 30            | Quality for AVIF copies.                                                                             |
+| `--public <dir>`     | `public`                        | Folder Next.js serves at the site root.                                                              |
+| `--base-path <path>` | none                            | The `basePath` from your `next.config`, if you set one.                                              |
+| `--manifest <file>`  | `axiolo-images.json`            | Where to write the manifest. Import it from the same place.                                          |
+| `--all`              | off                             | Prepare every image in the public folder.                                                            |
+| `--concurrency <n>`  | `4`                             | Requests in flight at once.                                                                          |
+| `--cache-dir <dir>`  | `.next/cache/axiolo`            | Local cache folder.                                                                                  |
+| `--strict`           | off                             | Exit with 1 when an image wasn't prepared.                                                           |
+| `--dry-run`          | off                             | Count the compressions a run would use, without calling the API or writing files.                    |
+| `--json`             | off                             | Print one JSON report.                                                                               |
+
+## Static export
+
+With `output: "export"`, keep `images: { unoptimized: true }` in your config as Next.js requires. Prepared images come from `out/_axiolo/`, and the rest keep their original files.
+
+## From a script
+
+```js
+import { createClient } from '@axiolo/image';
+import { prepareImages } from '@axiolo/next/prepare';
+
+const result = await prepareImages({ root: process.cwd(), client: createClient() });
+console.log(result.totals);
+```
+
+## Requirements
+
+Next.js 14.1 or later and React 18.2 or later. Node.js 20 or later for the command.
 
 ## License
 

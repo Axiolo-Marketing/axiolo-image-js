@@ -8,7 +8,8 @@
     "paths": {
       "@axiolo/image": ["./packages/image/src/index.ts"],
       "@axiolo/image/url": ["./packages/image/src/url.ts"],
-      "@axiolo/image/sign": ["./packages/image/src/sign.ts"]
+      "@axiolo/image/sign": ["./packages/image/src/sign.ts"],
+      "next/image": ["./node_modules/next/image.d.ts"]
     }
   },
   "include": ["packages/*/src", "packages/*/test", "vitest.config.ts"]

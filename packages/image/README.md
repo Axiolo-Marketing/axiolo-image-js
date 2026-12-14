@@ -1,13 +1,11 @@
 # @axiolo/image
 
-Compress images and PDFs with the [Axiolo API](https://compressor.axiolo.com) from Node.js, and build image URLs that the API optimizes on request. It has no runtime dependencies.
+Compress images and PDFs with the [Axiolo API](https://compressor.axiolo.com) from Node.js. It has no runtime dependencies.
 
 - `client.compress()` converts, resizes and compresses an image to WebP, AVIF, JPEG, PNG, JPEG XL, GIF or SVG.
 - `client.compressPdf()` compresses a PDF with one of five presets.
-- `imageUrl()` from `@axiolo/image/url` builds transform URLs, and it's safe in browser code.
-- `signedImageUrl()` from `@axiolo/image/sign` builds signed transform URLs on your server.
 
-The Astro integration ([`@axiolo/astro`](../astro)), the Next.js loader ([`@axiolo/next`](../next)) and the command line tool ([`@axiolo/optimize`](../optimize)) are built on this package.
+The Astro integration ([`@axiolo/astro`](../astro)), the Next.js build step ([`@axiolo/next`](../next)) and the command line tool ([`@axiolo/optimize`](../optimize)) are built on this package.
 
 ## Set up
 
@@ -161,57 +159,6 @@ try {
 | `network`                | The server couldn't be reached after the retries.                   | Check your connection and `baseUrl`.                               |
 | `server`                 | The server kept answering with a 5xx status.                        | Try again later.                                                   |
 
-## Transform URLs
-
-The API can also optimize images on request. You give it the URL of your original image, and it returns a version sized for the page and encoded for the browser. Results are cached on the server.
-
-```js
-import { imageUrl } from '@axiolo/image/url';
-
-imageUrl({
-  key: 'img_0123456789abcdef0123',
-  src: 'https://example.com/photos/hero.jpg',
-  width: 1080,
-  quality: 75,
-});
-// https://compressor.axiolo.com/api/img/img_0123456789abcdef0123?url=https%3A%2F%2Fexample.com%2Fphotos%2Fhero.jpg&w=1080&q=75
-```
-
-`@axiolo/image/url` has no Node.js imports, so you can use it in browser code. The image key is public.
-
-Create an image key in [Settings](https://compressor.axiolo.com/settings) and list the hosts your images live on. The key only fetches images from those hosts.
-
-How the server reads these URLs:
-
-- Unsigned URLs may only set `url`, `w`, `q` and `f`. The server rounds `w` up to the next Next.js image size (3840 at most) and `q` to the nearest multiple of 5.
-- `h`, `fit` and `pos` need a signed URL. You can also set a key to accept signed URLs only.
-- `q` runs from 1 to 100 and defaults to 75. `w` and `h` go up to 8192.
-- `f=auto`, the default, picks the format from the browser's `Accept` header: AVIF, WebP or the image's own format for browsers that take AVIF, WebP for browsers that only take WebP, and JPEG or PNG for the rest. Animated GIFs and SVGs keep their format.
-- When the image can't be served (the monthly limit, no credits, an image that's already small, a first request that's still processing after about 25 seconds, a source that fails to download), the server redirects with a `302` to your original image, so the page still shows it. The `X-Error-Code` header says why.
-- Mistakes in the URL itself answer with an error instead: `404` for an unknown key, `403` for a host the key doesn't list or a bad signature, and `400` for a bad parameter. Those images won't load, so check a page after you set things up.
-
-`imageUrl` and `signedImageUrl` throw a `TypeError` for values the server would refuse, like a relative `src` or a quality of 0.
-
-### Signed URLs
-
-Sign URLs on your server with the key's signing secret. Never send the secret to a browser.
-
-```js
-import { signedImageUrl } from '@axiolo/image/sign';
-
-signedImageUrl({
-  key: 'img_0123456789abcdef0123',
-  signingSecret: process.env.AXIOLO_IMAGE_SIGNING_SECRET,
-  src: 'https://example.com/photos/hero.jpg',
-  width: 640,
-  height: 480,
-  fit: 'cover',
-  position: 'left top',
-});
-```
-
-The signature is an HMAC-SHA256 over the key and the parameters that are set, one `name=value` line each, in the order `url`, `w`, `h`, `q`, `f`, `fit`, `pos`. The values aren't URL-encoded. The URL carries the first 16 bytes of the HMAC as unpadded base64url in `s`.
-
 ## Compressing build folders
 
 The helpers that `@axiolo/astro` and `@axiolo/optimize` use are exported too:
@@ -219,6 +166,7 @@ The helpers that `@axiolo/astro` and `@axiolo/optimize` use are exported too:
 - `findFiles(dirs, { pdf })` lists JPEG, PNG, GIF and SVG files (and PDFs), skipping `node_modules` and folders whose names start with a dot.
 - `optimizeFiles(client, paths, options)` runs a lossless same-format pass on each file and replaces it only when the result is smaller. It stops sending files after an error that would repeat, like a monthly limit.
 - `OutputManifest` remembers the hashes of files that were already handled, so the next run skips them.
+- `imageSize(bytes)` reads the width and height of a JPEG, PNG, WebP or AVIF file from its header, without decoding it. `turned` is true for a JPEG that EXIF rotates a quarter turn.
 
 ## License
 
