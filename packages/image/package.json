@@ -1,0 +1,58 @@
+{
+  "name": "@axiolo/image",
+  "version": "0.1.0",
+  "description": "Client for the Axiolo image compression API: compress images and PDFs, and build image transform URLs.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./url": {
+      "types": "./dist/url.d.ts",
+      "default": "./dist/url.js"
+    },
+    "./sign": {
+      "types": "./dist/sign.d.ts",
+      "default": "./dist/sign.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "keywords": [
+    "axiolo",
+    "image",
+    "compression",
+    "webp",
+    "avif",
+    "jpeg",
+    "png",
+    "pdf"
+  ],
+  "homepage": "https://compressor.axiolo.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Axiolo-Marketing/axiolo-image-js.git",
+    "directory": "packages/image"
+  },
+  "bugs": {
+    "url": "https://github.com/Axiolo-Marketing/axiolo-image-js/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  }
+}

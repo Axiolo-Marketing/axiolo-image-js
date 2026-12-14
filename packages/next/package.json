@@ -1,0 +1,60 @@
+{
+  "name": "@axiolo/next",
+  "version": "0.1.0",
+  "description": "Next.js image loader for the Axiolo image compression API.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "keywords": [
+    "axiolo",
+    "next",
+    "nextjs",
+    "next-image",
+    "image-loader",
+    "image",
+    "compression"
+  ],
+  "homepage": "https://compressor.axiolo.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Axiolo-Marketing/axiolo-image-js.git",
+    "directory": "packages/next"
+  },
+  "bugs": {
+    "url": "https://github.com/Axiolo-Marketing/axiolo-image-js/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@axiolo/image": "^0.1.0"
+  },
+  "peerDependencies": {
+    "next": ">=14.0.0"
+  },
+  "devDependencies": {
+    "next": "^16.5.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}

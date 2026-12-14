@@ -1,0 +1,61 @@
+{
+  "name": "@axiolo/astro",
+  "version": "0.1.0",
+  "description": "Astro integration and image service for the Axiolo image compression API.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./service": {
+      "types": "./dist/service.d.ts",
+      "default": "./dist/service.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "keywords": [
+    "axiolo",
+    "astro",
+    "astro-integration",
+    "withastro",
+    "image",
+    "image-service",
+    "compression"
+  ],
+  "homepage": "https://compressor.axiolo.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Axiolo-Marketing/axiolo-image-js.git",
+    "directory": "packages/astro"
+  },
+  "bugs": {
+    "url": "https://github.com/Axiolo-Marketing/axiolo-image-js/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@axiolo/image": "^0.1.0"
+  },
+  "peerDependencies": {
+    "astro": "^6.0.0 || ^7.0.0"
+  },
+  "devDependencies": {
+    "astro": "^7.5.1"
+  }
+}

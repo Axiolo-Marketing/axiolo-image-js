@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "paths": {
+      "@axiolo/image": ["./packages/image/src/index.ts"],
+      "@axiolo/image/url": ["./packages/image/src/url.ts"],
+      "@axiolo/image/sign": ["./packages/image/src/sign.ts"]
+    }
+  },
+  "include": ["packages/*/src", "packages/*/test", "vitest.config.ts"]
+}

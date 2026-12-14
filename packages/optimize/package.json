@@ -1,0 +1,54 @@
+{
+  "name": "@axiolo/optimize",
+  "version": "0.1.0",
+  "description": "Command line tool that compresses the images and PDFs in a build folder with the Axiolo API.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "axiolo-optimize": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.tsbuildinfo"
+  ],
+  "keywords": [
+    "axiolo",
+    "cli",
+    "image",
+    "pdf",
+    "compression",
+    "optimize",
+    "static-site"
+  ],
+  "homepage": "https://compressor.axiolo.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Axiolo-Marketing/axiolo-image-js.git",
+    "directory": "packages/optimize"
+  },
+  "bugs": {
+    "url": "https://github.com/Axiolo-Marketing/axiolo-image-js/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@axiolo/image": "^0.1.0"
+  }
+}

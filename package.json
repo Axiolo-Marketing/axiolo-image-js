@@ -1,0 +1,30 @@
+{
+  "name": "axiolo-image-js",
+  "version": "0.0.0",
+  "private": true,
+  "description": "JavaScript packages for the Axiolo image compression API",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -b packages/image packages/astro packages/next packages/optimize",
+    "clean": "tsc -b --clean packages/image packages/astro packages/next packages/optimize",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "oxlint --deny-warnings && prettier --check .",
+    "typecheck": "tsc -p tsconfig.json",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "oxlint": "^1.97.0",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
