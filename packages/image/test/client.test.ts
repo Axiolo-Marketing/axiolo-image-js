@@ -17,6 +17,7 @@ import {
   sha256,
   stubFetch,
 } from './helpers.js';
+import type { RecordedRequest } from './helpers.js';
 
 vi.mock('../src/sleep.js', () => ({
   sleep: vi.fn<(ms: number) => Promise<void>>(async () => {}),
@@ -613,6 +614,219 @@ describe('local cache', () => {
     });
 
     expect(result.cache).toBe('LOCAL');
+  });
+});
+
+function variantRequests(requests: RecordedRequest[]): RecordedRequest[] {
+  return requests.filter(
+    (request) => request.url.pathname === '/api/imagecompress/variants'
+  );
+}
+
+describe('compressVariants', () => {
+  const SETS = [
+    { format: 'avif' as const, quality: 45, widths: [384, 640, null] },
+    { format: 'webp' as const, quality: 75, widths: [384, 640, null] },
+  ];
+
+  it('checks by hash, uploads once on a 404, and counts each format once', async () => {
+    const fake = fakeApi();
+    const input = fakeJpeg(400);
+
+    const result = await client(fake.fetch).compressVariants(input, {
+      sets: SETS,
+      filename: 'hero.jpg',
+    });
+
+    const [check, upload] = variantRequests(fake.requests);
+    expect(check?.file).toBeUndefined();
+    expect(check?.fields.source_sha256).toBe(sha256(input));
+    expect(upload?.filename).toBe('hero.jpg');
+    expect(JSON.parse(upload?.fields.sets ?? '')).toEqual(SETS);
+    expect(upload?.fields).toMatchObject({ lossless: 'false', strip_metadata: 'true' });
+    expect(result.sourceSha256).toBe(sha256(input));
+    expect(result.compressions).toBe(3);
+    expect(result.copies.map((copy) => [copy.format, copy.width, copy.status])).toEqual(
+      [
+        ['avif', 384, 'ready'],
+        ['avif', 640, 'ready'],
+        ['avif', null, 'ready'],
+        ['webp', 384, 'ready'],
+        ['webp', 640, 'ready'],
+        ['webp', null, 'ready'],
+      ]
+    );
+    expect(result.copies.every((copy) => copy.cache === 'MISS')).toBe(true);
+  });
+
+  it('makes each ready copy available to compress as a free cache hit', async () => {
+    const fake = fakeApi();
+    const input = fakeJpeg(400);
+    const api = client(fake.fetch);
+    await api.compressVariants(input, { sets: SETS });
+
+    const copy = await api.compress(input, { format: 'avif', quality: 45, width: 640 });
+
+    expect(copy.cache).toBe('HIT');
+    expect(fake.requests.filter((request) => request.file !== undefined)).toHaveLength(
+      1
+    );
+  });
+
+  it('sends nothing more when every copy was made before', async () => {
+    const fake = fakeApi();
+    const input = fakeJpeg(400);
+    await client(fake.fetch).compressVariants(input, { sets: SETS });
+    fake.requests.length = 0;
+
+    const result = await client(fake.fetch).compressVariants(input, { sets: SETS });
+
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]?.file).toBeUndefined();
+    expect(result.compressions).toBe(0);
+    expect(result.copies.every((copy) => copy.cache === 'HIT')).toBe(true);
+  });
+
+  it('answers from the local cache without a request when every copy is there', async () => {
+    const cacheDir = await mkdtemp(join(tmpdir(), 'axiolo-variants-'));
+    try {
+      const fake = fakeApi();
+      const input = fakeJpeg(400);
+      const api = client(fake.fetch, { cacheDir });
+      await api.compressVariants(input, { sets: SETS });
+      for (const width of [384, 640, undefined]) {
+        await api.compress(input, { format: 'avif', quality: 45, width });
+        await api.compress(input, { format: 'webp', quality: 75, width });
+      }
+      fake.requests.length = 0;
+
+      const result = await client(fake.fetch, {
+        cacheDir,
+        apiKey: '',
+      }).compressVariants(input, { sets: SETS });
+
+      expect(fake.requests).toHaveLength(0);
+      expect(result.compressions).toBe(0);
+      expect(result.copies).toHaveLength(6);
+      expect(result.copies.every((copy) => copy.cache === 'LOCAL')).toBe(true);
+    } finally {
+      await rm(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('asks again after a 202 and adds up what each answer counted', async () => {
+    const answers = [
+      jsonResponse(404, { detail: 'Upload the file.' }),
+      jsonResponse(202, {
+        status: 'processing',
+        compressions: 3,
+        credits: 3,
+        sets: [],
+      }),
+      jsonResponse(200, {
+        status: 'done',
+        compressions: 0,
+        credits: 0,
+        returned: { compressions: 1, credits: 1 },
+        sets: [
+          {
+            format: 'webp',
+            quality: 75,
+            copies: [{ width: null, status: 'not_smaller', error: 'Already small.' }],
+          },
+        ],
+      }),
+    ];
+    const { fetch, requests } = stubFetch(() => answers.shift() as Response);
+
+    const result = await client(fetch).compressVariants(fakeJpeg(), { sets: SETS });
+
+    expect(requests.map((request) => request.file !== undefined)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(sleepMock).toHaveBeenCalledWith(2000);
+    expect(result).toMatchObject({ compressions: 2, credits: 2 });
+    expect(result.copies).toEqual([
+      {
+        format: 'webp',
+        quality: 75,
+        width: null,
+        status: 'not_smaller',
+        error: 'Already small.',
+      },
+    ]);
+  });
+
+  it('gives up waiting after maxWaitMs', async () => {
+    const { fetch } = stubFetch(() =>
+      jsonResponse(202, { status: 'processing', compressions: 0, sets: [] })
+    );
+
+    const error = await rejection(
+      client(fetch, { maxWaitMs: 0 }).compressVariants(fakeJpeg(), { sets: SETS })
+    );
+
+    expect(error.code).toBe('timeout');
+  });
+
+  it('splits long width lists into sets the API takes', async () => {
+    const fake = fakeApi();
+    const widths = [100, 200, 300, 400, 500, 600, 700, 800, null];
+    const sets = ['avif', 'jxl', 'webp', 'jpeg', 'png'].flatMap((format) => [
+      { format: format as 'avif', quality: 70, widths },
+      { format: format as 'avif', quality: 50, widths: [100] },
+    ]);
+
+    const result = await client(fake.fetch).compressVariants(fakeJpeg(400), { sets });
+
+    const sent = variantRequests(fake.requests)
+      .filter((request) => request.file !== undefined)
+      .map((request) => JSON.parse(request.fields.sets ?? '') as unknown[]);
+    expect(sent.map((batch) => batch.length)).toEqual([10, 5]);
+    expect(sent[0]?.slice(0, 2)).toEqual([
+      { format: 'avif', quality: 70, widths: [100, 200, 300, 400, 500, 600] },
+      { format: 'avif', quality: 70, widths: [700, 800, null] },
+    ]);
+    expect(result.copies).toHaveLength(50);
+  });
+
+  it('throws the monthly limit like compress does', async () => {
+    const { fetch } = stubFetch(() =>
+      jsonResponse(429, {
+        detail: 'Monthly limit reached.',
+        error_code: 'rate_limit_exceeded',
+      })
+    );
+
+    const error = await rejection(
+      client(fetch).compressVariants(fakeJpeg(), { sets: SETS })
+    );
+
+    expect(error.code).toBe('monthly_limit_exceeded');
+  });
+
+  it.each([
+    [[], 'at least one set'],
+    [[{ format: 'gif', quality: 75, widths: [384] }], 'format must be one of'],
+    [[{ format: 'webp', quality: 101, widths: [384] }], 'quality must be'],
+    [[{ format: 'webp', quality: 75, widths: [] }], 'at least one width'],
+    [[{ format: 'webp', quality: 75, widths: [0] }], 'width must be'],
+  ])('rejects bad sets before any request: %j', async (sets, message) => {
+    const { fetch, requests } = stubFetch(() => jsonResponse(500, {}));
+
+    const error = await rejection(
+      client(fetch).compressVariants(fakeJpeg(), {
+        sets: sets as Parameters<
+          ReturnType<typeof client>['compressVariants']
+        >[1]['sets'],
+      })
+    );
+
+    expect(error.code).toBe('invalid_request');
+    expect(error.message).toContain(message);
+    expect(requests).toHaveLength(0);
   });
 });
 

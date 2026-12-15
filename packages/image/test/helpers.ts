@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 
 import { vi } from 'vitest';
 
+import { COPY_SET_UNITS } from '../src/constants.js';
+import type { VariantOutputFormat } from '../src/types.js';
+
 export const BASE_URL = 'https://api.test';
 
 /** A request the stubbed fetch received. */
@@ -103,9 +106,35 @@ export interface FakeApiOptions {
   pendingOnce?: boolean;
 }
 
+interface FakeSet {
+  format: VariantOutputFormat;
+  quality: number;
+  widths: Array<number | null>;
+}
+
+/** The fields client.compress sends for a copy, without source_sha256, in its order. */
+function copyFields(
+  set: FakeSet,
+  width: number | null,
+  request: RecordedRequest
+): Record<string, string> {
+  const fields: Record<string, string> = {
+    output_format: set.format,
+    quality: String(set.quality),
+    lossless: request.fields.lossless ?? 'false',
+    strip_metadata: request.fields.strip_metadata ?? 'true',
+  };
+  if (width !== null) {
+    fields.resize_mode = 'pixels';
+    fields.resize_width = String(width);
+  }
+  return fields;
+}
+
 /**
- * A stand-in for the compressor API: the sync endpoint (with its hash cache and 202),
- * the status endpoint, and the PDF endpoint with its download.
+ * A stand-in for the compressor API: the sync endpoint (with its hash cache and 202), the
+ * variants endpoint (filling the same cache), the status endpoint, and the PDF endpoint
+ * with its download.
  */
 export function fakeApi(options: FakeApiOptions = {}) {
   const cache = new Map<
@@ -113,6 +142,7 @@ export function fakeApi(options: FakeApiOptions = {}) {
     { data: Uint8Array; format: string; originalSize: number }
   >();
   const downloads = new Map<string, Uint8Array>();
+  const notSmaller = new Map<string, string>();
   let pendingSent = false;
   const compress =
     options.compress ??
@@ -161,6 +191,9 @@ export function fakeApi(options: FakeApiOptions = {}) {
         'X-Source-SHA256': hash ?? '',
       });
     }
+    if (request.method === 'POST' && path === '/api/imagecompress/variants') {
+      return variants(request);
+    }
     if (request.method === 'GET' && path.startsWith('/api/imagecompress/status/')) {
       return jsonResponse(200, { status: 'success', progress: 100 });
     }
@@ -189,6 +222,88 @@ export function fakeApi(options: FakeApiOptions = {}) {
     }
     return jsonResponse(404, { detail: 'Not Found' });
   };
+
+  /**
+   * Like the API: copies go into the same cache the sync endpoint reads, each set counts
+   * COPY_SET_UNITS when it makes a copy, and a set with no ready copy is given back.
+   */
+  async function variants(request: RecordedRequest): Promise<Response> {
+    const hash = request.fields.source_sha256 ?? '';
+    const sets = JSON.parse(request.fields.sets ?? '[]') as FakeSet[];
+    const keyOf = (set: FakeSet, width: number | null) =>
+      `${hash}:${JSON.stringify(copyFields(set, width, request))}`;
+    const missing = sets.some((set) =>
+      set.widths.some((width) => {
+        const key = keyOf(set, width);
+        return !cache.has(key) && !notSmaller.has(key);
+      })
+    );
+    if (missing && !request.file) {
+      return jsonResponse(404, {
+        detail: "Some copies aren't made yet. Upload the file.",
+      });
+    }
+    let compressions = 0;
+    let returned = 0;
+    const answer = [];
+    for (const set of sets) {
+      let made = false;
+      let ready = false;
+      const copies = [];
+      for (const width of set.widths) {
+        const key = keyOf(set, width);
+        const hit = cache.get(key);
+        if (hit) {
+          ready = true;
+          copies.push({ width, status: 'ready', cache: 'HIT', size: hit.data.length });
+          continue;
+        }
+        const remembered = notSmaller.get(key);
+        if (remembered !== undefined || !request.file) {
+          copies.push({ width, status: 'not_smaller', error: remembered });
+          continue;
+        }
+        made = true;
+        const output = compress(request.file, copyFields(set, width, request));
+        if (output instanceof Response) {
+          const code = output.headers.get('x-error-code');
+          if (output.status !== 422) return output;
+          const detail = ((await output.json()) as { detail?: string }).detail;
+          if (code === 'not_smaller') {
+            notSmaller.set(key, detail ?? 'Already as small as it gets.');
+            copies.push({ width, status: 'not_smaller', error: detail });
+          } else {
+            copies.push({ width, status: 'failed', error: detail });
+          }
+          continue;
+        }
+        cache.set(key, {
+          data: output,
+          format: set.format,
+          originalSize: request.file.length,
+        });
+        ready = true;
+        copies.push({ width, status: 'ready', cache: 'MISS', size: output.length });
+      }
+      if (made) compressions += COPY_SET_UNITS[set.format];
+      if (made && !ready) returned += COPY_SET_UNITS[set.format];
+      answer.push({ format: set.format, quality: set.quality, copies });
+    }
+    const body = {
+      source_sha256: hash,
+      status: 'done',
+      compressions,
+      credits: 0,
+      sets: answer,
+      ...(returned > 0 ? { returned: { compressions: returned, credits: 0 } } : {}),
+    };
+    if (options.pendingOnce && !pendingSent && compressions > 0) {
+      // The copies are made, but this answer says they're still processing
+      pendingSent = true;
+      return jsonResponse(202, { ...body, status: 'processing' });
+    }
+    return jsonResponse(200, body);
+  }
 
   return { ...stubFetch(handler), cache };
 }

@@ -66,7 +66,7 @@ async function manifest(): Promise<ImageManifest> {
 describe('prepareImages', () => {
   it('makes every width in every format for the images the code names', async () => {
     await site();
-    const { client, uploads } = api();
+    const { client, uploads, requests } = api();
 
     const result = await prepare({ client });
 
@@ -75,6 +75,8 @@ describe('prepareImages', () => {
       prepared: 2,
       failed: 0,
       unreferenced: 1,
+      // Each image's AVIF copies count 2 and its WebP copies 1
+      compressions: 6,
       compressed: 12,
       reused: 0,
     });
@@ -84,21 +86,23 @@ describe('prepareImages', () => {
       formats: ['avif', 'webp'],
       widths: [384, 640, 1080, 2000],
     });
-    expect(uploads()).toHaveLength(12);
-    const resized = uploads().filter(
-      (request) => request.fields.resize_width !== undefined
+    // One upload per image, asking for every width in every format
+    expect(uploads()).toHaveLength(2);
+    const sets = uploads().map((request) => JSON.parse(request.fields.sets ?? ''));
+    expect(sets).toContainEqual([
+      { format: 'avif', quality: 45, widths: [384, 640, 1080, null] },
+      { format: 'webp', quality: 75, widths: [384, 640, 1080, null] },
+    ]);
+    expect(sets).toContainEqual([
+      { format: 'avif', quality: 45, widths: [384, null] },
+      { format: 'webp', quality: 75, widths: [384, null] },
+    ]);
+    // Then each copy downloads from the cache by hash
+    const downloads = requests.filter(
+      (request) =>
+        request.url.pathname === '/api/imagecompress/sync' && request.file === undefined
     );
-    expect(resized.map((request) => request.fields.resize_width).toSorted()).toEqual(
-      ['1080', '1080', '384', '384', '384', '384', '640', '640'].toSorted()
-    );
-    const qualities = (format: string) =>
-      new Set(
-        uploads()
-          .filter((request) => request.fields.output_format === format)
-          .map((request) => request.fields.quality)
-      );
-    expect(qualities('webp')).toEqual(new Set(['75']));
-    expect(qualities('avif')).toEqual(new Set(['45']));
+    expect(downloads).toHaveLength(12);
 
     const written = await manifest();
     expect(written.formats).toEqual(['avif', 'webp']);
@@ -137,6 +141,32 @@ describe('prepareImages', () => {
       reused: 12,
       removed: 0,
     });
+  });
+
+  it('downloads a deleted copy again from the API cache at no cost', async () => {
+    await site();
+    const fake = api();
+    const first = await prepare({ client: fake.client });
+    const stem = first.manifest.images['/images/team.jpg']?.path.split('/').at(-1);
+    await project.remove(`public/_axiolo/${stem}-640.avif`);
+    fake.requests.length = 0;
+
+    const result = await prepare({ client: fake.client });
+
+    expect(result.totals).toMatchObject({
+      prepared: 2,
+      compressions: 0,
+      compressed: 0,
+      cached: 1,
+      reused: 11,
+    });
+    expect(fake.requests.map((request) => request.file)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(JSON.parse(fake.requests[0]?.fields.sets ?? '')).toEqual([
+      { format: 'avif', quality: 45, widths: [640] },
+    ]);
   });
 
   it('deletes the copies of images the code no longer names', async () => {
@@ -181,7 +211,7 @@ describe('prepareImages', () => {
 
     const result = await prepare({ client });
 
-    expect(uploads()).toHaveLength(12);
+    expect(uploads()).toHaveLength(2);
     const written = await manifest();
     expect(written.images['/images/team-copy.jpg']).toEqual(
       written.images['/images/team.jpg']
@@ -324,6 +354,7 @@ describe('prepareImages', () => {
 
     expect(requests).toHaveLength(0);
     expect(result.totals.compressed).toBe(12);
+    expect(result.totals.compressions).toBe(6);
     expect(result.images.every((image) => image.status === 'dry_run')).toBe(true);
     expect(await project.list('.')).not.toContain('axiolo-images.json');
     expect(await project.list('public')).not.toContain('_axiolo');

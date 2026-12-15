@@ -7,7 +7,12 @@
  * @module
  */
 export { createClient, PDF_PRESETS, USER_AGENT } from './client.js';
-export { DEFAULT_BASE_URL, SETTINGS_URL } from './constants.js';
+export {
+  COPY_SET_UNITS,
+  DEFAULT_BASE_URL,
+  MAX_WIDTHS_PER_SET,
+  SETTINGS_URL,
+} from './constants.js';
 export { AxioloError, isAxioloError } from './errors.js';
 export type { AxioloErrorCode, AxioloErrorDetails } from './errors.js';
 export type {
@@ -18,9 +23,14 @@ export type {
   CompressPdfOptions,
   CompressPdfResult,
   CompressResult,
+  CompressVariantsOptions,
+  CompressVariantsResult,
   Fit,
   OutputFormat,
   PdfPreset,
+  VariantCopy,
+  VariantOutputFormat,
+  VariantSet,
 } from './types.js';
 export { detectFormat, isAnimated } from './format.js';
 export type { DetectedFormat } from './format.js';

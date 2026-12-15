@@ -9,7 +9,9 @@ import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
 import {
+  COPY_SET_UNITS,
   FATAL_ERROR_CODES,
+  MAX_WIDTHS_PER_SET,
   detectFormat,
   imageSize,
   isAnimated,
@@ -18,7 +20,7 @@ import {
   walkFiles,
   writeFileAtomic,
 } from '@axiolo/image';
-import type { AxioloClient, CacheStatus } from '@axiolo/image';
+import type { AxioloClient, VariantCopy } from '@axiolo/image';
 
 import {
   EXTENSIONS,
@@ -85,9 +87,15 @@ export interface ImageReport {
   larger?: VariantFormat[] | undefined;
   /** Widths made in each of those formats. */
   widths: number[];
-  /** Copies the API made in this run. Each one counts as a compression. */
+  /**
+   * Compressions counted toward the account's monthly limit. Each format the API made
+   * copies in counts as COPY_SET_UNITS for that format (AVIF 2, WebP 1), however many
+   * of its widths were missing. Dry runs count what a run would use at most.
+   */
+  compressions: number;
+  /** Copies the API made in this run. Dry runs count the ones they would ask for. */
   compressed: number;
-  /** Copies that came from a cache, at no cost. */
+  /** Copies the API made in an earlier run, from its cache at no cost. */
   cached: number;
   /** Copies already in the output folder, with no request. */
   reused: number;
@@ -110,7 +118,9 @@ export interface PrepareTotals {
   skipped: number;
   /** Public images the code doesn't mention, left out without `all`. */
   unreferenced: number;
-  /** Copies the API made, each one a compression. Dry runs count the ones they would ask for. */
+  /** Compressions counted toward the monthly limit. Dry runs count what a run would use at most. */
+  compressions: number;
+  /** Copies the API made. Dry runs count the ones they would ask for. */
   compressed: number;
   cached: number;
   reused: number;
@@ -313,6 +323,7 @@ function emptyReport(file: string, originalSize: number): ImageReport {
     status: 'failed',
     formats: [],
     widths: [],
+    compressions: 0,
     compressed: 0,
     cached: 0,
     reused: 0,
@@ -321,8 +332,9 @@ function emptyReport(file: string, originalSize: number): ImageReport {
   };
 }
 
-function isFree(cache: CacheStatus): boolean {
-  return cache !== 'MISS' && cache !== 'BYPASS';
+/** Compressions a set of missing copies counts as, split as the client splits it. */
+function setCompressions(format: VariantFormat, missing: number): number {
+  return COPY_SET_UNITS[format] * Math.ceil(missing / MAX_WIDTHS_PER_SET);
 }
 
 /**
@@ -467,6 +479,8 @@ export async function prepareImages(options: PrepareOptions): Promise<PrepareRes
   const jobReports = new Map<Job, ImageReport>();
   const keepFiles = new Set<string>();
   const client = dryRun ? undefined : options.client;
+  const qualityOf = (format: VariantFormat) =>
+    format === 'avif' ? avifQuality : quality;
   if (!dryRun && jobs.size > 0) await mkdir(outputDir, { recursive: true });
 
   await eachLimited([...jobs.values()], options.concurrency ?? 4, async (job) => {
@@ -479,60 +493,93 @@ export async function prepareImages(options: PrepareOptions): Promise<PrepareRes
       return;
     }
     const planned = planWidths(widths, job.width);
+    const fileOf = (format: VariantFormat, width: number) =>
+      join(outputDir, `${job.stem}-${width}.${EXTENSIONS[format]}`);
     const made = new Map<VariantFormat, Set<number>>();
-    const tasks: Promise<void>[] = [];
+    const missing = new Map<VariantFormat, number[]>();
     for (const format of formats) {
       const done = new Set<number>();
       made.set(format, done);
       for (const width of planned) {
-        tasks.push(
-          (async () => {
-            const name = `${job.stem}-${width}.${EXTENSIONS[format]}`;
-            const path = join(outputDir, name);
-            if (await hasFile(path)) {
-              report.reused += 1;
-              done.add(width);
-              return;
-            }
-            if (dryRun) {
-              report.compressed += 1;
-              return;
-            }
-            if (!client || state.stopped) return;
-            try {
-              const result = await client.compress(job.data, {
-                format,
-                quality: format === 'avif' ? avifQuality : quality,
-                lossless: false,
-                width: width < job.width ? width : undefined,
-                filename: basename(first.path),
-              });
-              await writeFileAtomic(path, result.data);
-              if (isFree(result.cache)) report.cached += 1;
-              else report.compressed += 1;
-              done.add(width);
-            } catch (error) {
-              if (
-                isAxioloError(error) &&
-                error.code === 'not_smaller' &&
-                width === job.width &&
-                format === job.format
-              ) {
-                // The source is already as small as this format gets, so it's the copy
-                await writeFileAtomic(path, job.data);
-                done.add(width);
-                return;
-              }
-              const code = isAxioloError(error) ? error.code : 'io';
-              const message = error instanceof Error ? error.message : String(error);
-              report.error ??= { code, message };
-              if (FATAL_ERROR_CODES.has(code)) state.stopped ??= { code, message };
-            }
-          })()
-        );
+        if (await hasFile(fileOf(format, width))) {
+          report.reused += 1;
+          done.add(width);
+        } else {
+          missing.set(format, [...(missing.get(format) ?? []), width]);
+        }
       }
     }
-    await Promise.all(tasks);
+    if (dryRun) {
+      for (const [format, list] of missing) {
+        report.compressed += list.length;
+        report.compressions += setCompressions(format, list.length);
+      }
+    } else if (client && !state.stopped && missing.size > 0) {
+      const fail = (error: unknown) => {
+        const code = isAxioloError(error) ? error.code : 'io';
+        const message = error instanceof Error ? error.message : String(error);
+        report.error ??= { code, message };
+        if (FATAL_ERROR_CODES.has(code)) state.stopped ??= { code, message };
+      };
+      const filename = basename(first.path);
+      // One request makes every missing copy, with at most one upload
+      let copies: VariantCopy[] = [];
+      try {
+        const result = await client.compressVariants(job.data, {
+          sets: [...missing].map(([format, list]) => ({
+            format,
+            quality: qualityOf(format),
+            widths: list.map((width) => (width < job.width ? width : null)),
+          })),
+          lossless: false,
+          filename,
+        });
+        report.compressions += result.compressions;
+        copies = result.copies;
+      } catch (error) {
+        fail(error);
+      }
+      // Then each ready copy downloads from the API's cache, at no cost
+      await Promise.all(
+        copies.map(async (copy) => {
+          const format = copy.format as VariantFormat;
+          const width = copy.width ?? job.width;
+          const path = fileOf(format, width);
+          try {
+            if (
+              copy.status === 'not_smaller' &&
+              width === job.width &&
+              format === job.format
+            ) {
+              // The source is already as small as this format gets, so it's the copy
+              await writeFileAtomic(path, job.data);
+              made.get(format)?.add(width);
+              return;
+            }
+            if (copy.status !== 'ready') {
+              const code =
+                copy.status === 'not_smaller' ? 'not_smaller' : 'compression_failed';
+              report.error ??= { code, message: copy.error ?? 'Compression failed.' };
+              return;
+            }
+            const result = await client.compress(job.data, {
+              format,
+              quality: copy.quality,
+              lossless: false,
+              width: copy.width ?? undefined,
+              filename,
+            });
+            await writeFileAtomic(path, result.data);
+            if (copy.cache === 'MISS' || copy.cache === 'BYPASS')
+              report.compressed += 1;
+            else report.cached += 1;
+            made.get(format)?.add(width);
+          } catch (error) {
+            fail(error);
+          }
+        })
+      );
+    }
 
     if (dryRun) {
       report.status = 'dry_run';
@@ -598,6 +645,7 @@ export async function prepareImages(options: PrepareOptions): Promise<PrepareRes
     const forSource = { ...report, file: relative(root, source.path) };
     if (job && job.sources[0] !== source) {
       // The first file with the same content did the work
+      forSource.compressions = 0;
       forSource.compressed = 0;
       forSource.cached = 0;
       forSource.reused = 0;
@@ -637,6 +685,7 @@ export async function prepareImages(options: PrepareOptions): Promise<PrepareRes
     failed: 0,
     skipped: 0,
     unreferenced,
+    compressions: 0,
     compressed: 0,
     cached: 0,
     reused: 0,
@@ -649,6 +698,7 @@ export async function prepareImages(options: PrepareOptions): Promise<PrepareRes
     else if (report.status === 'partial') totals.partial += 1;
     else if (report.status === 'failed') totals.failed += 1;
     else if (report.status === 'skipped') totals.skipped += 1;
+    totals.compressions += report.compressions;
     totals.compressed += report.compressed;
     totals.cached += report.cached;
     totals.reused += report.reused;

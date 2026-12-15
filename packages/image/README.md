@@ -3,6 +3,7 @@
 Compress images and PDFs with the [Axiolo API](https://compressor.axiolo.com) from Node.js. It has no runtime dependencies.
 
 - `client.compress()` converts, resizes and compresses an image to WebP, AVIF, JPEG, PNG, JPEG XL, GIF or SVG.
+- `client.compressVariants()` makes copies of one image at several widths and formats with one upload, for responsive images.
 - `client.compressPdf()` compresses a PDF with one of five presets.
 
 The Astro integration ([`@axiolo/astro`](../astro)), the Next.js build step ([`@axiolo/next`](../next)) and the command line tool ([`@axiolo/optimize`](../optimize)) are built on this package.
@@ -109,6 +110,33 @@ Set `cacheDir` and the client stores every result on disk, keyed by the input's 
 ```js
 const client = createClient({ cacheDir: 'node_modules/.cache/my-build' });
 ```
+
+## Make copies at several widths
+
+Responsive images need each picture at several widths. `compressVariants` asks the API for all of them in one request, then you download each copy with `compress`, which the API answers from its cache for free.
+
+```js
+const sets = [
+  { format: 'avif', quality: 45, widths: [640, 1080, null] },
+  { format: 'webp', quality: 75, widths: [640, 1080, null] },
+];
+const { copies, compressions } = await client.compressVariants(input, { sets });
+
+for (const copy of copies.filter((copy) => copy.status === 'ready')) {
+  const { data } = await client.compress(input, {
+    format: copy.format,
+    quality: copy.quality,
+    width: copy.width ?? undefined,
+  });
+  await writeFile(`hero-${copy.width ?? 'full'}.${copy.format}`, data);
+}
+```
+
+A width of `null` is the image's own size, and images are never enlarged. Each copy comes back with a `status`: `ready`, `not_smaller` when the image is already as small as that copy gets, or `failed` with an `error`.
+
+Each format counts once per image toward your plan's limits, for up to six widths: 1 compression for WebP and JPEG, 2 for AVIF and PNG and 5 for JPEG XL (`COPY_SET_UNITS`). Longer width lists are split into sets of six, and each set counts. A format whose copies the API made before costs nothing, and `compressions` says what the call counted.
+
+Like `compress`, it checks by hash before uploading, waits while the API is still working and answers from the local cache when every copy is in it.
 
 ## Compress a PDF
 

@@ -63,10 +63,20 @@ describe('axiolo-next', () => {
     expect(stdout).toContain(
       'Prepared 1 of 1 image. The largest copies are 50% smaller than the originals.'
     );
-    expect(stdout).toContain('6 compressions used.');
+    // AVIF counts 2 and WebP 1, for one image
+    expect(stdout).toContain('3 compressions used for 6 new copies.');
     expect(stdout).toContain(
       "Left out 1 image in the public folder that your code doesn't name."
     );
+  });
+
+  it('says when a run used no compressions', async () => {
+    const fake = api();
+    await cli([], fake.fetch);
+
+    const { stdout } = await cli([], fake.fetch);
+
+    expect(stdout).toContain('No compressions used, 6 reused from earlier runs.');
   });
 
   it('passes the options on', async () => {
@@ -88,13 +98,12 @@ describe('axiolo-next', () => {
 
     expect(code).toBe(EXIT_OK);
     const uploads = fake.requests.filter((request) => request.file !== undefined);
-    expect(uploads).toHaveLength(4);
-    expect(
-      uploads.every(
-        (request) =>
-          request.fields.output_format === 'jpeg' && request.fields.quality === '60'
-      )
-    ).toBe(true);
+    expect(uploads).toHaveLength(2);
+    for (const request of uploads) {
+      expect(JSON.parse(request.fields.sets ?? '')).toEqual([
+        { format: 'jpeg', quality: 60, widths: [500, null] },
+      ]);
+    }
     expect(
       Object.keys(
         ((await project.readJson('lib/images.json')) as { images: object }).images
@@ -108,13 +117,16 @@ describe('axiolo-next', () => {
     await cli(['--quality', '80', '--avif-quality', '60'], fake.fetch);
 
     const sent = fake.requests.filter((request) => request.file !== undefined);
-    expect(
-      new Set(
-        sent.map(
-          (request) => `${request.fields.output_format} ${request.fields.quality}`
-        )
-      )
-    ).toEqual(new Set(['avif 60', 'webp 80']));
+    const sets = sent.flatMap(
+      (request) =>
+        JSON.parse(request.fields.sets ?? '[]') as Array<{
+          format: string;
+          quality: number;
+        }>
+    );
+    expect(new Set(sets.map((set) => `${set.format} ${set.quality}`))).toEqual(
+      new Set(['avif 60', 'webp 80'])
+    );
   });
 
   it('prints a JSON report', async () => {
@@ -137,7 +149,7 @@ describe('axiolo-next', () => {
 
     expect(code).toBe(EXIT_OK);
     expect(stdout).toContain(
-      'Dry run: preparing 1 image would use up to 6 compressions.'
+      'Dry run: preparing 1 image would use up to 3 compressions.'
     );
   });
 

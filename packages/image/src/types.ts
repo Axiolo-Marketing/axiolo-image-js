@@ -115,12 +115,77 @@ export interface CompressPdfResult {
   imagesDownsampled: boolean;
 }
 
+/** Formats client.compressVariants can make. */
+export type VariantOutputFormat = 'avif' | 'jxl' | 'webp' | 'jpeg' | 'png';
+
+/** Copies of an image in one format at one quality, at several widths. */
+export interface VariantSet {
+  format: VariantOutputFormat;
+  /** 0 to 100. */
+  quality: number;
+  /** Widths in pixels. `null` is the image's own size. Images are never enlarged. */
+  widths: ReadonlyArray<number | null>;
+}
+
+/** Options for client.compressVariants. */
+export interface CompressVariantsOptions {
+  /** The copies to make. */
+  sets: readonly VariantSet[];
+  /** Lossless JPEG and PNG output. Defaults to false. */
+  lossless?: boolean | undefined;
+  /** Remove EXIF and other metadata, color profiles included. Defaults to true. */
+  stripMetadata?: boolean | undefined;
+  /** File name sent with the upload. Defaults to `image.<ext>`. */
+  filename?: string | undefined;
+}
+
+/** How one copy came out. */
+export interface VariantCopy {
+  format: VariantOutputFormat;
+  quality: number;
+  /** The width asked for, or `null` for the image's own size. */
+  width: number | null;
+  /**
+   * `ready`: download it with client.compress at the same format, quality and width,
+   * which the API answers from its cache for free. `not_smaller`: the image is already as
+   * small as this copy gets. `failed`: see `error`.
+   */
+  status: 'ready' | 'not_smaller' | 'failed';
+  /** For ready copies: `MISS` when this call made it, `HIT` or `STALE` when it was made before. */
+  cache?: CacheStatus | undefined;
+  /** Size of a ready copy in bytes. */
+  size?: number | undefined;
+  /** Why a copy isn't ready. */
+  error?: string | undefined;
+}
+
+/** What client.compressVariants returns. */
+export interface CompressVariantsResult {
+  sourceSha256: string;
+  /** Compressions this call counted toward the monthly limit, after any it gave back. */
+  compressions: number;
+  /** Credits this call used, after any it gave back. */
+  credits: number;
+  /** Every copy asked for, in the order of the sets and their widths. */
+  copies: VariantCopy[];
+}
+
 /** An API client made by createClient. */
 export interface AxioloClient {
   /** The API origin this client talks to, without a trailing slash. */
   readonly baseUrl: string;
   /** Compress or convert one image. */
   compress(input: Uint8Array, options: CompressOptions): Promise<CompressResult>;
+  /**
+   * Make copies of one image at several widths and formats, with at most one upload.
+   * Each set counts as COPY_SET_UNITS compressions for its format when any of its copies
+   * needs making, and as nothing when the API made them all before. Download the ready
+   * copies with `compress`, which the API answers from its cache for free.
+   */
+  compressVariants(
+    input: Uint8Array,
+    options: CompressVariantsOptions
+  ): Promise<CompressVariantsResult>;
   /** Compress one PDF. */
   compressPdf(
     input: Uint8Array,

@@ -114,11 +114,19 @@ A failed request never breaks your build. Any image without a full set of copies
 
 ## What it costs
 
-Each copy counts as one compression on your plan. An image 2000 pixels wide gets 4 widths in 2 formats, so 8 compressions the first time. `--dry-run` counts them before you spend anything.
+The command makes all of an image's copies in one request, with one upload. Each format counts once per image on your plan, for up to six widths, by the work it takes:
 
-After that, copies already on disk need no request, and copies the API made for your account before come from its cache at no cost. To use fewer compressions, make WebP only (`--formats webp`) or fewer widths (`--widths 640,1080,1920`).
+| Format        | Compressions per image |
+| ------------- | ---------------------- |
+| WebP and JPEG | 1                      |
+| AVIF and PNG  | 2                      |
+| JPEG XL       | 5                      |
 
-The command waits out your plan's per-minute limit, so the first run on a large site can take a while. Later runs only send new or changed images.
+With the default AVIF and WebP, a new image costs 3 compressions, so a free account's 1,500 a month covers about 500 images. `--dry-run` counts them before you spend anything. On a paid plan, each compression uses the image's usual credits: 1 up to 1 MB, 2 up to 5 MB and 3 above. A format whose copies all come out less than 5% smaller costs nothing.
+
+After that, copies already on disk need no request, and copies the API made for your account before come from its cache at no cost, so a copy missing from disk downloads again for free. A new width makes the API compress that copy, and its format counts again for that image. To use fewer compressions, make WebP only (`--formats webp`), which costs 1 per image.
+
+The command waits out your plan's per-minute limit, which counts the same way: a free account prepares about 3 images a minute with AVIF and WebP, and a paid plan about 10. The first run on a large site can take a while. Later runs only send new or changed images.
 
 ## Options
 

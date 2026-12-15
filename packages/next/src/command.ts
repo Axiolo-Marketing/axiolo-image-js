@@ -218,7 +218,7 @@ function humanLine(report: ImageReport): string {
   }
   const copies = `${plural(report.widths.length, 'width')} in ${report.formats.join(', ')}`;
   if (report.status === 'dry_run') {
-    return `${report.file}  ${copies}, ${plural(report.compressed, 'compression')}`;
+    return `${report.file}  ${copies}, ${plural(report.compressions, 'compression')}`;
   }
   let note =
     report.status === 'partial'
@@ -239,7 +239,7 @@ function humanSummary(
   const lines: string[] = [];
   if (dryRun) {
     lines.push(
-      `Dry run: preparing ${plural(totals.images, 'image')} would use up to ${plural(totals.compressed, 'compression')}. Copies the API already made for your account come from its cache for free.`
+      `Dry run: preparing ${plural(totals.images, 'image')} would use up to ${plural(totals.compressions, 'compression')}. Copies the API already made for your account come from its cache for free.`
     );
   } else {
     const ready = totals.prepared + totals.partial;
@@ -248,7 +248,11 @@ function humanSummary(
       line += ` The largest copies are ${savedPercent(totals.originalBytes, totals.bytes)}% smaller than the originals.`;
     }
     lines.push(line);
-    const used = [`${plural(totals.compressed, 'compression')} used`];
+    const used = [
+      totals.compressions > 0 || totals.compressed > 0
+        ? `${plural(totals.compressions, 'compression')} used for ${plural(totals.compressed, 'new copy', 'new copies')}`
+        : 'No compressions used',
+    ];
     if (totals.cached > 0) used.push(`${totals.cached} from the cache at no cost`);
     if (totals.reused > 0) used.push(`${totals.reused} reused from earlier runs`);
     if (totals.removed > 0)

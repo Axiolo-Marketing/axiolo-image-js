@@ -1,5 +1,10 @@
 import { LocalCache } from './cache.js';
-import { DEFAULT_BASE_URL, SETTINGS_URL, normalizeBaseUrl } from './constants.js';
+import {
+  DEFAULT_BASE_URL,
+  MAX_WIDTHS_PER_SET,
+  SETTINGS_URL,
+  normalizeBaseUrl,
+} from './constants.js';
 import { AxioloError } from './errors.js';
 import { detectFormat } from './format.js';
 import { sha256Hex } from './hash.js';
@@ -13,9 +18,14 @@ import type {
   CompressPdfOptions,
   CompressPdfResult,
   CompressResult,
+  CompressVariantsOptions,
+  CompressVariantsResult,
   Fit,
   OutputFormat,
   PdfPreset,
+  VariantCopy,
+  VariantOutputFormat,
+  VariantSet,
 } from './types.js';
 import { VERSION } from './version.js';
 
@@ -41,6 +51,15 @@ const OUTPUT_FORMATS: ReadonlySet<string> = new Set<OutputFormat>([
   'gif',
   'svg',
 ]);
+const VARIANT_FORMATS: ReadonlySet<string> = new Set<VariantOutputFormat>([
+  'avif',
+  'jxl',
+  'webp',
+  'jpeg',
+  'png',
+]);
+/** Sets the API takes in one request. */
+const MAX_SETS_PER_REQUEST = 10;
 const FITS: ReadonlySet<string> = new Set<Fit>([
   'inside',
   'cover',
@@ -392,6 +411,96 @@ function readCompressResult(
   return result;
 }
 
+interface NormalizedVariantSet {
+  format: VariantOutputFormat;
+  quality: number;
+  widths: Array<number | null>;
+}
+
+/** Check the sets and split width lists longer than the API takes into several sets. */
+function normalizeVariantSets(sets: readonly VariantSet[]): NormalizedVariantSet[] {
+  if (sets.length === 0) throw invalidOption('sets must list at least one set.');
+  const normalized: NormalizedVariantSet[] = [];
+  for (const set of sets) {
+    const rawFormat = String(set.format).toLowerCase();
+    const format = rawFormat === 'jpg' ? 'jpeg' : rawFormat;
+    if (!VARIANT_FORMATS.has(format)) {
+      throw invalidOption(
+        `A set's format must be one of ${[...VARIANT_FORMATS].join(', ')}, got "${String(set.format)}".`
+      );
+    }
+    if (!Number.isInteger(set.quality) || set.quality < 0 || set.quality > 100) {
+      throw invalidOption(
+        `quality must be an integer from 0 to 100, got ${String(set.quality)}.`
+      );
+    }
+    const widths = [...new Set(set.widths)];
+    if (widths.length === 0) throw invalidOption('A set must list at least one width.');
+    for (const width of widths) {
+      if (width !== null) checkPositiveInteger('width', width);
+    }
+    for (let start = 0; start < widths.length; start += MAX_WIDTHS_PER_SET) {
+      normalized.push({
+        format: format as VariantOutputFormat,
+        quality: set.quality,
+        widths: widths.slice(start, start + MAX_WIDTHS_PER_SET),
+      });
+    }
+  }
+  return normalized;
+}
+
+function readCacheStatus(value: unknown): CacheStatus | undefined {
+  return value === 'HIT' || value === 'MISS' || value === 'STALE' || value === 'BYPASS'
+    ? value
+    : undefined;
+}
+
+/** The copies in a variants response, in the order of its sets. */
+function readVariantCopies(body: Record<string, unknown>): VariantCopy[] {
+  const copies: VariantCopy[] = [];
+  const sets = Array.isArray(body.sets) ? body.sets : [];
+  for (const set of sets) {
+    if (!isRecord(set) || !Array.isArray(set.copies)) continue;
+    const format = set.format as VariantOutputFormat;
+    const quality = toNumber(set.quality) ?? 0;
+    for (const item of set.copies) {
+      if (!isRecord(item)) continue;
+      const status =
+        item.status === 'ready' || item.status === 'not_smaller'
+          ? item.status
+          : 'failed';
+      const copy: VariantCopy = {
+        format,
+        quality,
+        width: toNumber(item.width) ?? null,
+        status,
+      };
+      const cache = readCacheStatus(item.cache);
+      if (cache) copy.cache = cache;
+      const size = toNumber(item.size);
+      if (size !== undefined) copy.size = size;
+      if (typeof item.error === 'string') copy.error = item.error;
+      else if (status === 'failed') copy.error = 'Compression failed.';
+      copies.push(copy);
+    }
+  }
+  return copies;
+}
+
+/** What a variants response counted, less what it gave back. */
+function netCharge(body: Record<string, unknown>): {
+  compressions: number;
+  credits: number;
+} {
+  const returned = isRecord(body.returned) ? body.returned : {};
+  return {
+    compressions:
+      (toNumber(body.compressions) ?? 0) - (toNumber(returned.compressions) ?? 0),
+    credits: (toNumber(body.credits) ?? 0) - (toNumber(returned.credits) ?? 0),
+  };
+}
+
 function presetForLevel(level: unknown): PdfPreset | undefined {
   const value = toNumber(level);
   const match = Object.entries(PDF_PRESETS).find(([, number]) => number === value);
@@ -447,9 +556,7 @@ class Client implements AxioloClient {
   async compress(input: Uint8Array, options: CompressOptions): Promise<CompressResult> {
     const normalized = normalizeCompressOptions(options);
     const sourceSha256 = sha256Hex(input);
-    const cacheKey = `${sourceSha256}-${sha256Hex(
-      JSON.stringify({ kind: 'image', baseUrl: this.baseUrl, ...normalized })
-    ).slice(0, 16)}`;
+    const cacheKey = this.#imageCacheKey(sourceSha256, normalized);
 
     const cached = await this.#cache?.get(cacheKey);
     if (cached)
@@ -478,6 +585,39 @@ class Client implements AxioloClient {
     const { data, cache, ...meta } = result;
     // A STALE result is about to be replaced on the server, so ask again next time
     if (cache !== 'STALE') await this.#cache?.set(cacheKey, data, meta);
+    return result;
+  }
+
+  async compressVariants(
+    input: Uint8Array,
+    options: CompressVariantsOptions
+  ): Promise<CompressVariantsResult> {
+    const sets = normalizeVariantSets(options.sets);
+    const sourceSha256 = sha256Hex(input);
+    const local = await this.#localVariants(sourceSha256, sets, options);
+    if (local) return { sourceSha256, compressions: 0, credits: 0, copies: local };
+
+    this.#requireApiKey();
+    const file = {
+      data: input,
+      filename: options.filename ?? defaultFilename(input, 'image'),
+    };
+    const result: CompressVariantsResult = {
+      sourceSha256,
+      compressions: 0,
+      credits: 0,
+      copies: [],
+    };
+    for (let start = 0; start < sets.length; start += MAX_SETS_PER_REQUEST) {
+      const fields: Array<[string, string]> = [
+        ['sets', JSON.stringify(sets.slice(start, start + MAX_SETS_PER_REQUEST))],
+        ['source_sha256', sourceSha256],
+        ['lossless', String(options.lossless ?? false)],
+        ['strip_metadata', String(options.stripMetadata ?? true)],
+      ];
+      const body = await this.#variantsUntilDone(fields, file, result);
+      result.copies.push(...readVariantCopies(body));
+    }
     return result;
   }
 
@@ -534,6 +674,50 @@ class Client implements AxioloClient {
     return { data: download.body, ...meta };
   }
 
+  /** Local cache key for an image result: the input hash plus a hash of the options. */
+  #imageCacheKey(sourceSha256: string, normalized: NormalizedCompressOptions): string {
+    return `${sourceSha256}-${sha256Hex(
+      JSON.stringify({ kind: 'image', baseUrl: this.baseUrl, ...normalized })
+    ).slice(0, 16)}`;
+  }
+
+  /**
+   * Every copy from the local cache, under the keys `compress` uses for the same options,
+   * or undefined when any copy is missing. Builds with a full cache then send nothing.
+   */
+  async #localVariants(
+    sourceSha256: string,
+    sets: NormalizedVariantSet[],
+    options: CompressVariantsOptions
+  ): Promise<VariantCopy[] | undefined> {
+    if (!this.#cache) return undefined;
+    const copies: VariantCopy[] = [];
+    for (const { format, quality, widths } of sets) {
+      for (const width of widths) {
+        const normalized = normalizeCompressOptions({
+          format,
+          quality,
+          lossless: options.lossless ?? false,
+          stripMetadata: options.stripMetadata ?? true,
+          width: width ?? undefined,
+        });
+        const entry = await this.#cache.get(
+          this.#imageCacheKey(sourceSha256, normalized)
+        );
+        if (!entry) return undefined;
+        copies.push({
+          format,
+          quality,
+          width,
+          status: 'ready',
+          cache: 'LOCAL',
+          size: entry.data.length,
+        });
+      }
+    }
+    return copies;
+  }
+
   #requireApiKey(): void {
     if (!this.#apiKey) {
       throw new AxioloError(
@@ -571,6 +755,54 @@ class Client implements AxioloClient {
       // Once the task is done, the same upload attaches to it and returns the bytes
       // without charging again
       await this.#waitForTask(taskId, deadline);
+    }
+  }
+
+  /**
+   * Ask for copies by hash, and upload the file only when the API needs it. While the API
+   * answers 202, ask again: that waits on the copies already being made, at no charge.
+   * Adds what each answer counted to `totals`.
+   */
+  async #variantsUntilDone(
+    fields: Array<[string, string]>,
+    file: { data: Uint8Array; filename: string },
+    totals: CompressVariantsResult
+  ): Promise<Record<string, unknown>> {
+    const url = `${this.baseUrl}/api/imagecompress/variants`;
+    const deadline = Date.now() + this.#maxWaitMs;
+    for (;;) {
+      let response = await this.#request({
+        method: 'POST',
+        url,
+        form: () => buildForm(fields),
+      });
+      if (response.status === 404) {
+        response = await this.#request({
+          method: 'POST',
+          url,
+          form: () => buildForm(fields, file),
+        });
+      }
+      if (response.status !== 200 && response.status !== 202) {
+        throw errorFromResponse(response);
+      }
+      const body = parseJson(response.body);
+      if (!isRecord(body)) {
+        throw new AxioloError('server', 'The copies response had no JSON body.', {
+          status: response.status,
+        });
+      }
+      const charge = netCharge(body);
+      totals.compressions += charge.compressions;
+      totals.credits += charge.credits;
+      if (response.status === 200) return body;
+      if (Date.now() >= deadline) {
+        throw new AxioloError(
+          'timeout',
+          `The copies didn't finish within ${Math.round(this.#maxWaitMs / 1000)} seconds.`
+        );
+      }
+      await sleep(this.#pollIntervalMs);
     }
   }
 
